@@ -1,0 +1,22 @@
+{
+  "cpu_temp_delta_per_sec": [
+    -0.074,
+    0.134
+  ],
+  "gpu_temp_delta_per_sec": [
+    -0.617,
+    0.655
+  ],
+  "cpu_temp_acceleration": [
+    -0.128,
+    0.128
+  ],
+  "freq_drop": [
+    -651.2875,
+    648.4125
+  ],
+  "cpu_temp_above_trend": [
+    -0.8167,
+    1.3833
+  ]
+}

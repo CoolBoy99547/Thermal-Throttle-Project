@@ -1,0 +1,215 @@
+============================================================
+  CPU THERMAL THROTTLING PREDICTION — FULL PIPELINE
+============================================================
+
+Preprocessing
+==================================================
+Loaded 50,400 rows × 17 columns from c:\Users\sovan\OneDrive\Documents\thermal_throttle_project\data\raw\thermal_dataset_50k.csv
+Sorted by session_id + timestamp
+No missing values found
+Physical clip: corrected 0 values across raw signals
+Encoded workload_type: {'camera': 0, 'gaming': 1, 'idle': 2, 'streaming': 3}
+
+Output shape : (50400, 18)
+Columns      : ['timestamp', 'session_id', 'workload_type', 'cpu_temp_c', 'gpu_temp_c', 'battery_temp_c', 'cpu0_freq_mhz', 'cpu1_freq_mhz', 'cpu0_util_pct', 'cpu1_util_pct', 'gpu_util_pct', 'mem_used_mb', 'mem_pressure_pct', 'io_read_mbps', 'io_write_mbps', 'wakelock_count', 'throttle_event', 'workload_encoded']
+Saved → c:\Users\sovan\OneDrive\Documents\thermal_throttle_project\data\processed\thermal_cleaned.csv
+
+Feature Engineering
+==================================================
+Added 16 engineered features
+
+Computing IQR bounds on 112 train sessions...
+IQR bounds computed:
+  cpu_temp_delta_per_sec         [  -0.074,    0.134]
+  gpu_temp_delta_per_sec         [  -0.617,    0.655]
+  cpu_temp_acceleration          [  -0.128,    0.128]
+  freq_drop                      [-651.288,  648.413]
+  cpu_temp_above_trend           [  -0.817,    1.383]
+
+IQR cap: corrected 10813 values in engineered features
+
+Final shape  : (50400, 34)
+Total columns: 34
+Saved → c:\Users\sovan\OneDrive\Documents\thermal_throttle_project\data\features\thermal_features.csv
+Saved → c:\Users\sovan\OneDrive\Documents\thermal_throttle_project\data\features\iqr_bounds.json
+
+Label Engineering...
+==================================================
+Creating Model 1 label (throttle_in_next_60s)...
+Creating Model 2 label (seconds_to_throttle)...
+All label sanity checks passed
+
+Model 1 — throttle_in_next_60s:
+  Class 1 (warning) : 12,948  (25.7%)
+  Class 0 (safe)    : 37,452  (74.3%)
+
+Model 2 — seconds_to_throttle:
+  Min    : 0s
+  Max    : 120s
+  Mean   : 92.2s
+  Capped : 33,467 rows
+
+Saved → c:\Users\sovan\OneDrive\Documents\thermal_throttle_project\data\features\thermal_final.csv
+
+============================================================
+  STEP 4 — TRAIN MODEL 1 (CLASSIFIER)
+============================================================
+
+Training Model 1 — LightGBM Classifier
+==================================================
+Loaded 50,400 rows
+Train: 112 sessions, 40,320 rows
+Test : 28 sessions, 10,080 rows
+Class balance: 0=30,456  1=9,864  scale_pos_weight=3.09
+
+Cross-validation (5 folds, TimeSeriesSplit)...
+  Fold 1: AUC=0.9054  AP=0.8681
+  Fold 2: AUC=0.8983  AP=0.8779
+  Fold 3: AUC=0.9847  AP=0.9113
+  Fold 4: skipped (no positive class in val)
+  Fold 5: skipped (no positive class in val)
+  Mean AUC : 0.9295 ± 0.0391
+  Mean AP  : 0.8858  ± 0.0185
+
+Training final model on full train set...
+Best iteration: 500
+Training complete
+Saved → c:\Users\sovan\OneDrive\Documents\thermal_throttle_project\models\lgbm_classifier.pkl
+Saved → c:\Users\sovan\OneDrive\Documents\thermal_throttle_project\models\scaler.pkl
+
+============================================================
+  STEP 5 — TRAIN MODEL 2 (REGRESSOR)
+============================================================
+
+Training Model 2 — XGBoost Regressor
+==================================================
+Loaded 50,400 rows and scaler
+Train: 40,320 rows  |  Test: 10,080 rows
+
+Cross-validation (5 folds, TimeSeriesSplit)...
+  Fold 1: MAE=28.53s  RMSE=39.96s
+  Fold 2: MAE=14.59s  RMSE=22.52s
+  Fold 3: MAE=5.11s  RMSE=11.75s
+  Fold 4: MAE=0.12s  RMSE=0.21s
+  Fold 5: MAE=0.05s  RMSE=0.10s
+  Mean MAE  : 9.68s ± 10.81s
+  Mean RMSE : 14.91s ± 15.04s
+
+Training final model on full train set...
+Best iteration: N/A (no early stopping on final model)
+Training complete
+Saved → c:\Users\sovan\OneDrive\Documents\thermal_throttle_project\models\xgb_regressor.pkl
+
+============================================================
+  STEP 6 — EVALUATE MODEL 1
+============================================================
+              precision    recall  f1-score   support
+
+        Safe       0.98      0.84      0.90      6996
+     Warning       0.72      0.95      0.82      3084
+
+    accuracy                           0.87     10080
+   macro avg       0.85      0.90      0.86     10080
+weighted avg       0.90      0.87      0.88     10080
+
+AUC-ROC            : 0.9478
+Average Precision  : 0.8299
+
+Confusion Matrix:
+  True  Negatives (correct safe)   :  5,851
+  False Positives (false alarms)   :  1,145
+  False Negatives (missed warnings):    139  ← want LOW
+  True  Positives (caught warnings):  2,945  ← want HIGH
+
+============================================================
+  STEP 7 — EVALUATE MODEL 2
+============================================================
+MAE  (Mean Absolute Error)   : 11.84 seconds
+RMSE (Root Mean Sq Error)    : 22.08 seconds
+Median Absolute Error        : 0.70 seconds
+Within ±10s               : 64.9%
+Within ±15s               : 71.1%
+Within ±20s               : 76.8%
+Within ±30s               : 85.7%
+MAE on ≤30s rows (critical)  : 19.02 seconds
+
+============================================================
+  STEP 8 — BASELINE COMPARISON
+============================================================
+
+Rule-based baseline (cpu_temp > threshold):
+   Threshold   Precision    Recall      F1
+  ---------------------------------------------
+         65°C       0.507     1.000   0.673 ← best
+         68°C       0.536     1.000   0.698 ← best
+         70°C       0.557     1.000   0.715 ← best
+         72°C       0.584     1.000   0.737 ← best
+         74°C       0.619     1.000   0.764 ← best
+         75°C       0.637     0.999   0.778 ← best
+         76°C       0.663     0.977   0.790 ← best
+
+============================================================
+  STEP 9 — SHAP EXPLAINABILITY
+============================================================
+C:\Users\sovan\AppData\Local\Programs\Python\Python312\Lib\site-packages\shap\explainers\_tree.py:632: UserWarning: LightGBM binary classifier with TreeExplainer shap values output has changed to a list of ndarray
+  warnings.warn(
+
+SHAP Feature Importance — Model 1 — Classifier (top 10):
+   1. cpu_temp_trend_60s             2.0812  █████████████████████████
+   2. cpu_temp_c                     1.8179  █████████████████████
+   3. cpu_temp_max_30s               1.1901  ██████████████
+   4. gpu_temp_c                     0.3357  ████
+   5. io_write_mbps                  0.2745  ███
+   6. thermal_load_score             0.2650  ███
+   7. battery_temp_c                 0.2468  ██
+   8. workload_encoded               0.2374  ██
+   9. cpu_util_trend_30s             0.1802  ██
+  10. cpu_temp_trend_30s             0.1623  █
+
+SHAP Feature Importance — Model 2 — Regressor (top 10):
+   1. cpu_temp_max_30s               23.0967  █████████████████████████
+   2. cpu_temp_c                     8.6398  █████████
+   3. workload_encoded               4.0039  ████
+   4. io_write_mbps                  3.2807  ███
+   5. cpu_temp_trend_30s             2.9846  ███
+   6. thermal_load_trend_30s         1.8983  ██
+   7. cpu_temp_delta_per_sec         1.3176  █
+   8. cpu_temp_trend_60s             1.1483  █
+   9. thermal_load_score             0.9535  █
+  10. cpu_util_trend_30s             0.7295
+
+🔬 Research Finding:
+  Top feature (Classifier) : cpu_temp_trend_60s
+  Top feature (Regressor)  : cpu_temp_max_30s
+
+  cpu_temp_trend_30s rank (Classifier): #10
+  cpu_temp_c         rank (Classifier): #2
+
+  → Instantaneous temperature ranks higher than rolling trend.
+    Consider tuning rolling window size for better performance.
+
+============================================================
+  FINAL SUMMARY
+============================================================
+
+  Dataset rows      : 50,400
+  Features used     : 30
+  Train sessions    : 112
+  Test  sessions    : 28
+
+  Model 1 AUC-ROC   : 0.9478
+  Model 1 AP Score  : 0.8299
+
+  Model 2 MAE       : 11.84 seconds
+  Model 2 RMSE      : 22.08 seconds
+
+  Baseline best F1  : 0.7901
+    at threshold    : 76°C
+
+  Saved models:
+    c:\Users\sovan\OneDrive\Documents\thermal_throttle_project\models\lgbm_classifier.pkl
+    c:\Users\sovan\OneDrive\Documents\thermal_throttle_project\models\xgb_regressor.pkl
+    c:\Users\sovan\OneDrive\Documents\thermal_throttle_project\models\scaler.pkl
+
+PIPELINE COMPLETE
+============================================================
